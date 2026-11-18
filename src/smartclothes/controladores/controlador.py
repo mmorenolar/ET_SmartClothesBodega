@@ -12,7 +12,7 @@ from smartclothes.modelo.salida import MotivoMerma
 from smartclothes.modelo.sistema import SmartClothes
 from smartclothes.modelo.transporte import TRANSPORTES, transporte_por_nombre
 from smartclothes.modelo.validacion import fecha_desde_texto
-from smartclothes.persistencia.repositorio_json import RepositorioJSON
+from smartclothes.persistencia.configuracion import crear_repositorio
 from smartclothes.reportes.documento_html import documento_html
 from smartclothes.rutas import directorio_datos
 
@@ -20,11 +20,17 @@ from smartclothes.rutas import directorio_datos
 class Controlador:
     def __init__(self, directorio: str | Path | None = None):
         self._directorio = Path(directorio) if directorio is not None else directorio_datos()
-        self._sistema = SmartClothes(RepositorioJSON(self._directorio))
+        self._repositorio = crear_repositorio(self._directorio)
+        self._sistema = SmartClothes(self._repositorio)
 
     @property
     def directorio(self) -> Path:
         return self._directorio
+
+    @property
+    def origen_datos(self) -> str:
+        """Dónde se están guardando los datos: MySQL o archivos JSON."""
+        return self._repositorio.descripcion
 
     @property
     def advertencia(self) -> str:

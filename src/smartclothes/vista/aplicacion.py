@@ -85,7 +85,16 @@ class Aplicacion(tk.Tk):
             self._botones_nav[clave] = boton
             self.bind_all(f"<Control-Key-{indice}>", lambda _e, destino=clave: self.mostrar(destino))
         tk.Label(lateral, text="Atajos: Ctrl + 1 … 6", bg=COLORES["lateral"], fg="#6c7689",
-                 font=tema.fuente(8)).pack(side="bottom", anchor="w", padx=22, pady=16)
+                 font=tema.fuente(8)).pack(side="bottom", anchor="w", padx=22, pady=(4, 16))
+        origen = tk.Frame(lateral, bg=COLORES["lateral_hover"], padx=10, pady=6)
+        origen.pack(side="bottom", fill="x", padx=16)
+        tk.Label(origen, text="DATOS GUARDADOS EN", bg=COLORES["lateral_hover"], fg="#8a94a8",
+                 font=tema.fuente(7, "bold")).pack(anchor="w")
+        valor = tk.Frame(origen, bg=COLORES["lateral_hover"])
+        valor.pack(anchor="w")
+        tk.Label(valor, text="●", bg=COLORES["lateral_hover"], fg="#3ccf7a", font=tema.fuente(9)).pack(side="left")
+        tk.Label(valor, text=controlador.origen_datos, bg=COLORES["lateral_hover"], fg="#e4e8f0",
+                 font=tema.fuente(9)).pack(side="left", padx=(6, 0))
 
         self._contenido = ttk.Frame(self)
         self._contenido.pack(side="left", fill="both", expand=True)

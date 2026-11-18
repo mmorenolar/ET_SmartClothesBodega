@@ -1,0 +1,8 @@
+{
+  "motor": "mysql",
+  "host": "localhost",
+  "puerto": 3306,
+  "usuario": "root",
+  "contrasena": "",
+  "base": "smartclothes"
+}

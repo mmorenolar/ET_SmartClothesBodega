@@ -1,20 +1,25 @@
-"""Lectura y escritura JSON, separadas de las ventanas y de las reglas."""
+"""Guarda los datos en archivos JSON dentro de la carpeta data."""
 
 import json
 from pathlib import Path
 
 from smartclothes.modelo.errores import PersistenciaError
+from smartclothes.persistencia.repositorio import Repositorio
 
 
-class RepositorioJSON:
+class RepositorioJSON(Repositorio):
     def __init__(self, directorio: str | Path):
+        super().__init__()
         self.directorio = Path(directorio)
-        self.advertencias: list[str] = []
         self._archivos_danados: set[str] = set()
         try:
             self.directorio.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             raise PersistenciaError(f"No se pudo preparar la carpeta de datos: {error}") from error
+
+    @property
+    def descripcion(self) -> str:
+        return "Archivos JSON"
 
     def cargar_lista(self, nombre: str) -> list:
         datos = self._leer(nombre)

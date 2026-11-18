@@ -321,6 +321,21 @@ class PersistenciaTests(BodegaBase):
         nueva = recuperado.crear_orden(self.tienda.codigo, HOY)
         self.assertEqual(nueva.folio, "OT-000002", "El folio no se repite después de reabrir")
 
+    def test_si_falla_el_guardado_se_deshace_el_cambio_en_memoria(self):
+        from unittest.mock import patch
+
+        with patch.object(RepositorioJSON, "guardar_todo", side_effect=PersistenciaError("disco lleno")):
+            with self.assertRaises(PersistenciaError):
+                self.sistema.ingresar_stock(self.jeans.sku, 5)
+            with self.assertRaises(PersistenciaError):
+                self.sistema.registrar_merma(self.polera.sku, 3, MotivoMerma.DANO, "Se rompió al caer")
+        self.assertEqual(self.sistema.obtener_producto(self.jeans.sku).stock, 10)
+        self.assertEqual(self.sistema.obtener_producto(self.polera.sku).stock, 3)
+        self.assertEqual(self.sistema.listar_mermas(), ())
+        self.sistema.ingresar_stock(self.jeans.sku, 1)
+        recargado = SmartClothes(RepositorioJSON(self._temporal.name))
+        self.assertEqual(recargado.obtener_producto(self.jeans.sku).stock, 11, "El cambio fallido no se cuela después")
+
     def test_archivo_danado_no_cierra_y_no_se_sobrescribe(self):
         ruta = Path(self._temporal.name) / "productos.json"
         ruta.write_text("{esto no es json", encoding="utf-8")
@@ -349,6 +364,142 @@ class PersistenciaTests(BodegaBase):
         self.assertEqual(len(sistema.listar_tiendas()), 3)
         for producto in sistema.listar_productos():
             self.assertTrue((raiz / producto.foto).exists(), producto.foto)
+
+
+def _conexion_mysql_de_pruebas() -> dict:
+    """Datos del MySQL de pruebas (por defecto, el de XAMPP: root sin contraseña)."""
+    import os
+
+    return {
+        "host": os.environ.get("SMARTCLOTHES_MYSQL_HOST", "127.0.0.1"),
+        "puerto": int(os.environ.get("SMARTCLOTHES_MYSQL_PUERTO", "3306")),
+        "usuario": os.environ.get("SMARTCLOTHES_MYSQL_USUARIO", "root"),
+        "contrasena": os.environ.get("SMARTCLOTHES_MYSQL_CONTRASENA", ""),
+        "base": "smartclothes_pruebas",
+    }
+
+
+class ConfiguracionTests(unittest.TestCase):
+    def setUp(self):
+        self._temporal = tempfile.TemporaryDirectory()
+        self.carpeta = Path(self._temporal.name)
+
+    def tearDown(self):
+        self._temporal.cleanup()
+
+    def test_sin_configuracion_usa_json(self):
+        from smartclothes.persistencia.configuracion import crear_repositorio
+
+        self.assertIsInstance(crear_repositorio(self.carpeta), RepositorioJSON)
+        (self.carpeta / "config_bd.json").write_text('{"motor": "json"}', encoding="utf-8")
+        self.assertIsInstance(crear_repositorio(self.carpeta), RepositorioJSON)
+
+    def test_motor_desconocido_o_mysql_apagado_da_error_claro(self):
+        from smartclothes.persistencia.configuracion import crear_repositorio
+
+        (self.carpeta / "config_bd.json").write_text('{"motor": "excel"}', encoding="utf-8")
+        with self.assertRaises(PersistenciaError):
+            crear_repositorio(self.carpeta)
+        try:
+            import pymysql  # noqa: F401
+        except ImportError:
+            self.skipTest("PyMySQL no está instalado")
+        (self.carpeta / "config_bd.json").write_text('{"motor": "mysql", "puerto": 1}', encoding="utf-8")
+        with self.assertRaises(PersistenciaError) as contexto:
+            crear_repositorio(self.carpeta)
+        self.assertIn("XAMPP", str(contexto.exception))
+
+    def test_ambos_repositorios_cumplen_el_mismo_contrato(self):
+        from smartclothes.persistencia.repositorio import Repositorio
+        from smartclothes.persistencia.repositorio_mysql import RepositorioMySQL
+
+        self.assertTrue(issubclass(RepositorioJSON, Repositorio))
+        self.assertTrue(issubclass(RepositorioMySQL, Repositorio))
+        with self.assertRaises(TypeError):
+            Repositorio()
+
+
+class MySQLTests(unittest.TestCase):
+    """Usa una base aparte (smartclothes_pruebas) que se borra antes de cada prueba."""
+
+    def setUp(self):
+        try:
+            import pymysql
+        except ImportError:
+            self.skipTest("PyMySQL no está instalado")
+        self.datos = _conexion_mysql_de_pruebas()
+        try:
+            conexion = pymysql.connect(host=self.datos["host"], port=self.datos["puerto"], user=self.datos["usuario"],
+                                       password=self.datos["contrasena"])
+        except pymysql.err.Error as error:
+            self.skipTest(f"No hay MySQL disponible para pruebas: {error}")
+        with conexion.cursor() as cursor:
+            cursor.execute(f"DROP DATABASE IF EXISTS {self.datos['base']}")
+        conexion.close()
+        self._repositorios = []
+
+    def tearDown(self):
+        for repositorio in self._repositorios:
+            repositorio.cerrar()
+
+    def repositorio(self, datos_iniciales=None):
+        from smartclothes.persistencia.repositorio_mysql import RepositorioMySQL
+
+        repositorio = RepositorioMySQL(**self.datos, datos_iniciales=datos_iniciales)
+        self._repositorios.append(repositorio)
+        return repositorio
+
+    def test_primera_conexion_crea_tablas_e_importa_los_datos_de_ejemplo(self):
+        carpeta = Path(__file__).resolve().parents[1] / "data"
+        sistema = SmartClothes(self.repositorio(datos_iniciales=carpeta))
+        ejemplo = SmartClothes(RepositorioJSON(carpeta))
+        self.assertEqual(sistema.advertencias, ())
+        self.assertEqual([p.sku for p in sistema.listar_productos()], [p.sku for p in ejemplo.listar_productos()])
+        self.assertEqual(sistema.obtener_producto("CHA-CUE-BU-M").material, "Cuero sintético")
+        self.assertIs(sistema.obtener_producto("POL-EST-RO-8").estado, EstadoProducto.AGOTADO)
+        segunda = SmartClothes(self.repositorio(datos_iniciales=carpeta))
+        self.assertEqual(len(segunda.listar_productos()), len(ejemplo.listar_productos()), "No se importa dos veces")
+
+    def test_flujo_completo_se_guarda_en_tablas_y_se_recupera(self):
+        sistema = SmartClothes(self.repositorio())
+        jeans = sistema.registrar_producto("Pantalón", "PAN-1", "Jeans", "j.png", 10, "40", "Azul", "Dama", "Slim")
+        sistema.registrar_producto("Calzado", "CAL-1", "Bota", "b.png", 5, "41", "Café", "Hombre", "Casual")
+        sistema.registrar_tienda("T-1", "Tienda Ñuñoa", "Irarrázaval 100")
+        sistema.registrar_tienda("T-2", "Tienda Dos", "Calle 2")
+        orden = sistema.crear_orden("T-1", HOY)
+        sistema.agregar_a_orden(orden.folio, "PAN-1", 4)
+        sistema.agregar_a_orden(orden.folio, "CAL-1", 5)
+        sistema.confirmar_orden(orden.folio, CamionLiviano())
+        anulada = sistema.crear_orden("T-1", HOY)
+        sistema.agregar_a_orden(anulada.folio, "PAN-1", 1)
+        sistema.anular_orden(anulada.folio)
+        sistema.registrar_merma("PAN-1", 1, MotivoMerma.FALLA_FABRICA, "Cierre malo de fábrica")
+        sistema.eliminar_tienda("T-2")
+        sistema.editar_producto("PAN-1", "Jeans Azul", "j.png", "40", "Azul", "Dama", "Regular")
+
+        recuperado = SmartClothes(self.repositorio())
+        self.assertEqual(recuperado.advertencias, ())
+        self.assertEqual([t.codigo for t in recuperado.listar_tiendas()], ["T-1"])
+        self.assertEqual(recuperado.obtener_tienda("T-1").nombre, "Tienda Ñuñoa")
+        producto = recuperado.obtener_producto("PAN-1")
+        self.assertEqual((producto.stock, producto.nombre, producto.corte), (5, "Jeans Azul", "Regular"))
+        self.assertIs(recuperado.obtener_producto("CAL-1").estado, EstadoProducto.AGOTADO)
+        orden_rec = recuperado.obtener_orden(orden.folio)
+        self.assertEqual((orden_rec.estado, orden_rec.despacho), (EstadoOrden.CONFIRMADA, orden.despacho))
+        self.assertEqual([d.sku for d in orden_rec.detalles], ["PAN-1", "CAL-1"])
+        self.assertEqual(recuperado.obtener_orden(anulada.folio).estado, EstadoOrden.ANULADA)
+        self.assertEqual(recuperado.listar_mermas()[0].motivo, MotivoMerma.FALLA_FABRICA)
+        self.assertEqual(recuperado.emitir_comprobante(orden.folio), sistema.emitir_comprobante(orden.folio))
+        self.assertEqual(recuperado.crear_orden("T-1", HOY).folio, "OT-000003")
+        self.assertEqual(jeans.sku, "PAN-1")
+
+    def test_la_base_protege_los_datos(self):
+        repositorio = self.repositorio()
+        with self.assertRaises(PersistenciaError):
+            repositorio.guardar("productos", [{"sku": "X-1", "tipo": "polera", "nombre": "X", "foto": "x.png",
+                                                "stock": -5, "talla": "M", "color": "Rojo", "linea": "Dama",
+                                                "estado": "DISPONIBLE"}])
+        self.assertEqual(repositorio.cargar_lista("productos"), [], "Si falla, no queda nada a medias")
 
 
 class ControladorTests(unittest.TestCase):

@@ -140,14 +140,28 @@ classDiagram
         +emitir_comprobante(folio)
         -_aplicar_salida(salida)
     }
+    class Repositorio {
+        <<abstract>>
+        +descripcion*
+        +cargar_lista(nombre)*
+        +cargar_objeto(nombre)*
+        +guardar(nombre, datos)*
+        +guardar_todo(colecciones)
+    }
     class RepositorioJSON
+    class RepositorioMySQL {
+        -conexion
+        +guardar_todo(colecciones)
+    }
+    Repositorio <|-- RepositorioJSON
+    Repositorio <|-- RepositorioMySQL
     class Controlador
     class Aplicacion
     SmartClothes o-- Producto
     SmartClothes o-- Tienda
     SmartClothes o-- OrdenTraslado
     SmartClothes o-- RegistroMerma
-    SmartClothes --> RepositorioJSON
+    SmartClothes --> Repositorio
     Controlador --> SmartClothes
     Aplicacion --> Controlador
 ```
@@ -155,3 +169,5 @@ classDiagram
 `SmartClothes.confirmar_orden` recibe cualquier `Transporte` y la orden llama a `planificar()`. Cada camión responde con su propia capacidad y carga mínima. Agregar un furgón, por ejemplo, es crear `class Furgon(Transporte)` y sumarlo a `TRANSPORTES`, sin modificar `OrdenTraslado` ni `SmartClothes`.
 
 `SmartClothes._aplicar_salida` recibe cualquier `SalidaBodega`: recorre `lineas()`, valida y descuenta con `Producto.descontar()`, y luego llama a `marcar_aplicada()`. No tiene una rama para traslados y otra para mermas. Para sumar un nuevo tipo de salida (por ejemplo, una devolución a proveedor) basta con crear otra subclase.
+
+`SmartClothes` guarda y carga a través de la clase abstracta `Repositorio`. `RepositorioMySQL` reparte los datos en las tablas de la base `smartclothes` (XAMPP) y guarda todo en una sola transacción; `RepositorioJSON` usa archivos. La función `crear_repositorio()` elige cuál usar según `data/config_bd.json`, y el resto del programa no cambia.

@@ -1,10 +1,15 @@
 # Smart Clothes — Bodega principal y traslados
 
-Aplicación de escritorio para administrar el inventario de la bodega principal de Smart Clothes: prendas (pantalones, calzado y poleras), tiendas destino, órdenes de traslado con comprobante y registro de mermas. El caso aplica abstracción, encapsulamiento, herencia y polimorfismo, con arquitectura MVC y persistencia en JSON.
+Aplicación de escritorio para administrar el inventario de la bodega principal de Smart Clothes: prendas (pantalones, calzado y poleras), tiendas destino, órdenes de traslado con comprobante y registro de mermas. El caso aplica abstracción, encapsulamiento, herencia y polimorfismo, con arquitectura MVC y base de datos MySQL (XAMPP), con archivos JSON como alternativa.
 
 ## Ejecutar
 
-**En Windows, la forma más fácil:** descarga el proyecto (botón verde *Code → Download ZIP*), descomprímelo y haz doble clic en `Abrir Smart Clothes.bat`.
+**En Windows, la forma más fácil:**
+
+1. Abre el **panel de control de XAMPP** y presiona **Start** en **MySQL** (Apache no es necesario).
+2. Descarga el proyecto (botón verde *Code → Download ZIP*), descomprímelo y haz doble clic en `Abrir Smart Clothes.bat`.
+
+La primera vez, el programa crea solo la base de datos `smartclothes` con sus tablas y copia los datos de ejemplo. Puedes ver las tablas en **phpMyAdmin**: en XAMPP presiona *Start* en Apache y entra a <http://localhost/phpmyadmin>.
 
 También se puede instalar como paquete:
 
@@ -21,7 +26,26 @@ En Windows: `.venv\Scripts\Activate.ps1`.
 
 También funciona sin instalar: `python -m smartclothes` desde la carpeta `src`, o con `PYTHONPATH=src`.
 
-La ventana abre los datos de `data/`. Cada operación vuelve a guardar productos, tiendas, traslados, mermas y los folios.
+## Base de datos
+
+La configuración está en `data/config_bd.json`:
+
+```json
+{ "motor": "mysql", "host": "localhost", "puerto": 3306, "usuario": "root", "contrasena": "", "base": "smartclothes" }
+```
+
+Los valores por defecto son los de XAMPP (usuario `root` sin contraseña). Cambia `"motor"` a `"json"` para trabajar sin base de datos, con los archivos de la carpeta `data/`. El menú lateral indica dónde se están guardando los datos.
+
+| Tabla | Contenido |
+| --- | --- |
+| `productos` | Todas las prendas. La columna `tipo` indica la clase (pantalón, calzado, polera, chaqueta) y `corte`, `estilo` y `material` guardan el atributo especial de cada una. |
+| `tiendas` | Tiendas destino. |
+| `ordenes_traslado` | Encabezado de cada orden: folio, fecha, tienda, estado y camión. Clave foránea a `tiendas`. |
+| `detalle_traslado` | Prendas de cada orden. Claves foráneas a `ordenes_traslado` y `productos`. |
+| `mermas` | Bajas por daño, pérdida o falla de fábrica. Clave foránea a `productos`. |
+| `folios` | Último número usado de OT y ME. |
+
+El script completo está en `src/smartclothes/persistencia/esquema.sql`; también se puede importar a mano desde phpMyAdmin. Cada operación del programa se guarda en una sola transacción: si algo falla, la base queda como estaba y el cambio se deshace también en pantalla. Si MySQL no está encendido, el programa avisa qué hacer.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -81,12 +105,13 @@ Una orden se edita solo en Borrador. Confirmada es final: las prendas ya saliero
 | Herencia | `Pantalon`, `Calzado`, `Polera` y `Chaqueta` especializan `Producto`. `OrdenTraslado` y `RegistroMerma` especializan `SalidaBodega`. `CamionLiviano` y `CamionPesado` especializan `Transporte`. |
 | Polimorfismo | `OrdenTraslado.cotizar` llama a `transporte.planificar()` sin saber qué camión recibió: cada uno responde con su propia capacidad y carga mínima. `SmartClothes._aplicar_salida` recorre `lineas()` y `emitir_comprobante` llama a `comprobante()` sin saber si recibió un traslado o una merma. `detalle` y `tallas_validas()` cambian según la prenda. |
 | Composición | Una `OrdenTraslado` contiene varios `DetalleTraslado`. |
+| Polimorfismo en los datos | `SmartClothes` recibe un `Repositorio` (clase abstracta) y no sabe si es `RepositorioMySQL` o `RepositorioJSON`: ambos responden a `cargar_lista()` y `guardar()` a su manera. |
 
 ## Estructura
 
 ```text
 src/smartclothes/modelo/          entidades, reglas y SmartClothes
-src/smartclothes/persistencia/    lectura y escritura JSON
+src/smartclothes/persistencia/    repositorios MySQL y JSON, esquema.sql y configuración
 src/smartclothes/controladores/   traducción de la interfaz al modelo
 src/smartclothes/vista/           ventanas Tkinter y ttk
 data/                             datos de ejemplo y fotos de las prendas

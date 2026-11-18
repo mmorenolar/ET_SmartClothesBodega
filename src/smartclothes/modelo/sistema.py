@@ -6,7 +6,7 @@ El stock solo cambia a través de los métodos encapsulados de Producto.
 
 from datetime import date
 
-from smartclothes.modelo.errores import ReglaNegocioError
+from smartclothes.modelo.errores import PersistenciaError, ReglaNegocioError
 from smartclothes.modelo.producto import (
     EstadoProducto,
     Producto,
@@ -23,20 +23,22 @@ from smartclothes.modelo.salida import (
 from smartclothes.modelo.tienda import Tienda
 from smartclothes.modelo.transporte import TRANSPORTES, PlanDespacho, Transporte
 from smartclothes.modelo.validacion import exigir_entero, exigir_fecha, opcion, sku_valido, texto_obligatorio
-from smartclothes.persistencia.repositorio_json import RepositorioJSON
+from smartclothes.persistencia.repositorio import Repositorio
 
 PREFIJO_TRASLADO = "OT"
 PREFIJO_MERMA = "ME"
+COLECCIONES = ("productos", "tiendas", "traslados", "mermas")
 
 
 class SmartClothes:
-    def __init__(self, repositorio: RepositorioJSON):
+    def __init__(self, repositorio: Repositorio):
         self._repositorio = repositorio
         self._productos: dict[str, Producto] = {}
         self._tiendas: dict[str, Tienda] = {}
         self._ordenes: dict[str, OrdenTraslado] = {}
         self._mermas: dict[str, RegistroMerma] = {}
         self._folios = {PREFIJO_TRASLADO: 0, PREFIJO_MERMA: 0}
+        self._respaldo: dict = {}
         self.cargar()
 
     @property
@@ -46,30 +48,49 @@ class SmartClothes:
     # ----- Carga y guardado -----
 
     def cargar(self) -> None:
+        colecciones = {nombre: self._repositorio.cargar_lista(nombre) for nombre in COLECCIONES}
+        colecciones["folios"] = self._repositorio.cargar_objeto("folios")
+        self._armar(colecciones)
+        self._respaldo = self._colecciones()
+
+    def guardar(self) -> None:
+        """Guarda todo junto. Si falla, deshace en memoria el último cambio para no quedar distinto de lo guardado."""
+        colecciones = self._colecciones()
+        try:
+            self._repositorio.guardar_todo(colecciones)
+        except PersistenciaError:
+            self._armar(self._respaldo)
+            raise
+        self._respaldo = colecciones
+
+    def _colecciones(self) -> dict:
+        return {
+            "productos": [item.a_diccionario() for item in self._productos.values()],
+            "tiendas": [item.a_diccionario() for item in self._tiendas.values()],
+            "traslados": [item.a_diccionario() for item in self._ordenes.values()],
+            "mermas": [item.a_diccionario() for item in self._mermas.values()],
+            "folios": dict(self._folios),
+        }
+
+    def _armar(self, colecciones: dict) -> None:
+        """Crea los objetos a partir de los datos guardados."""
         self._productos.clear()
         self._tiendas.clear()
         self._ordenes.clear()
         self._mermas.clear()
-        for datos in self._repositorio.cargar_lista("productos"):
+        for datos in colecciones["productos"]:
             self._incorporar(producto_desde_diccionario, datos, self._productos, "Producto")
-        for datos in self._repositorio.cargar_lista("tiendas"):
+        for datos in colecciones["tiendas"]:
             self._incorporar(Tienda.desde_diccionario, datos, self._tiendas, "Tienda")
-        for datos in self._repositorio.cargar_lista("traslados"):
+        for datos in colecciones["traslados"]:
             self._incorporar(OrdenTraslado.desde_diccionario, datos, self._ordenes, "Orden de traslado")
-        for datos in self._repositorio.cargar_lista("mermas"):
+        for datos in colecciones["mermas"]:
             self._incorporar(RegistroMerma.desde_diccionario, datos, self._mermas, "Merma")
-        guardados = self._repositorio.cargar_objeto("folios")
+        guardados = colecciones["folios"]
         for prefijo, documentos in ((PREFIJO_TRASLADO, self._ordenes), (PREFIJO_MERMA, self._mermas)):
             valor = guardados.get(prefijo, 0)
             contador = valor if type(valor) is int and valor >= 0 else 0
             self._folios[prefijo] = max(contador, self._mayor_folio(prefijo, documentos))
-
-    def guardar(self) -> None:
-        self._repositorio.guardar("productos", [item.a_diccionario() for item in self._productos.values()])
-        self._repositorio.guardar("tiendas", [item.a_diccionario() for item in self._tiendas.values()])
-        self._repositorio.guardar("traslados", [item.a_diccionario() for item in self._ordenes.values()])
-        self._repositorio.guardar("mermas", [item.a_diccionario() for item in self._mermas.values()])
-        self._repositorio.guardar("folios", dict(self._folios))
 
     # ----- Consultas -----
 

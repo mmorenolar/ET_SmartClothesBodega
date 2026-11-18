@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "smartclothes-poo"
 version = "1.0.0"
-description = "Smart Clothes: control de bodega, órdenes de traslado y mermas con POO, MVC y JSON"
+description = "Smart Clothes: control de bodega, órdenes de traslado y mermas con POO, MVC y MySQL"
 requires-python = ">=3.10"
-dependencies = ["pillow>=10"]
+dependencies = ["pillow>=10", "pymysql>=1.1"]
 
 [project.scripts]
 smartclothes = "smartclothes.__main__:main"
@@ -15,3 +15,6 @@ smartclothes-demo = "smartclothes.demo:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+smartclothes = ["persistencia/*.sql"]
