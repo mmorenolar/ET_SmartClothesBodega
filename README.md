@@ -40,7 +40,7 @@ El modelo está normalizado hasta **Tercera Forma Normal (3FN)**. El script, el 
 
 | Archivo | Contenido |
 | --- | --- |
-| [`script/smartclothes.sql`](script/smartclothes.sql) | Crea la base `smartclothes` y sus 10 tablas. Se importa en phpMyAdmin (pestaña **Importar**); al abrirse, el programa carga los camiones y los datos de ejemplo. |
+| [`script/smartclothes.sql`](script/smartclothes.sql) | Crea la base `smartclothes`, sus 10 tablas y los datos del programa. Se importa en phpMyAdmin (pestaña **Importar**). |
 | [`script/MER_SmartClothes.png`](script/MER_SmartClothes.png) | Diagrama entidad-relación (también en PDF y en Mermaid `.mmd`). |
 | [`script/MER_SmartClothes.md`](script/MER_SmartClothes.md) | Diccionario de datos y paso a paso de la normalización (1FN, 2FN, 3FN). |
 
