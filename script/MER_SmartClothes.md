@@ -1,6 +1,6 @@
 # Smart Clothes — Modelo Entidad-Relación
 
-Base de datos `smartclothes` (MySQL / MariaDB, probada en XAMPP). El script que la crea es [`smartclothes.sql`](smartclothes.sql).
+Base de datos `smartclothes` (MySQL / MariaDB, probada en XAMPP). El script que crea sus tablas es [`smartclothes.sql`](smartclothes.sql). Al abrirse, el programa carga los camiones y los datos de ejemplo.
 
 ![MER Smart Clothes](MER_SmartClothes.png)
 

@@ -3,7 +3,7 @@
 -- Modelo normalizado hasta Tercera Forma Normal (3FN).
 --
 -- El programa crea todo esto solo la primera vez que se conecta.
--- El script completo con datos de ejemplo está en script/smartclothes.sql.
+-- El script para importar a mano está en script/smartclothes.sql.
 -- =============================================================
 
 CREATE DATABASE IF NOT EXISTS smartclothes CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

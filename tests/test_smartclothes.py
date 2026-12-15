@@ -560,7 +560,7 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual(sistema.crear_orden("T-1", HOY).folio, "OT-000002")
         self.assertEqual(SmartClothes(self.repositorio()).advertencias, (), "Se actualiza una sola vez")
 
-    def test_script_de_entrega_crea_la_base_con_datos(self):
+    def test_script_de_entrega_crea_las_tablas(self):
         script = Path(__file__).resolve().parents[1] / "script" / "smartclothes.sql"
         texto = re.sub(r"\bsmartclothes\b", self.datos["base"], script.read_text("utf-8"))
         conexion = self.conexion()
@@ -570,9 +570,14 @@ class MySQLTests(unittest.TestCase):
                     cursor.execute(sentencia)
         conexion.commit()
         conexion.close()
-        sistema = SmartClothes(self.repositorio())
-        ejemplo = SmartClothes(RepositorioJSON(Path(__file__).resolve().parents[1] / "data"))
+        # El script deja las tablas vacías; al abrirse, el programa carga los camiones y los datos de ejemplo.
+        carpeta = Path(__file__).resolve().parents[1] / "data"
+        sistema = SmartClothes(self.repositorio(datos_iniciales=carpeta))
+        ejemplo = SmartClothes(RepositorioJSON(carpeta))
         self.assertEqual(sistema.advertencias, ())
+        orden = sistema.crear_orden("T-CENTRO", HOY)
+        sistema.agregar_a_orden(orden.folio, "POL-BAS-BL-M", 5)
+        sistema.confirmar_orden(orden.folio, CamionLiviano())
         self.assertEqual([p.descripcion() for p in sistema.listar_productos()],
                          [p.descripcion() for p in ejemplo.listar_productos()])
         self.assertEqual(len(sistema.listar_tiendas()), len(ejemplo.listar_tiendas()))
