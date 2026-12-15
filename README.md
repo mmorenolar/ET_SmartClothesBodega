@@ -36,16 +36,26 @@ La configuración está en `data/config_bd.json`:
 
 Los valores por defecto son los de XAMPP (usuario `root` sin contraseña). Cambia `"motor"` a `"json"` para trabajar sin base de datos, con los archivos de la carpeta `data/`. El menú lateral indica dónde se están guardando los datos.
 
+El modelo está normalizado hasta **Tercera Forma Normal (3FN)**. El script, el MER y la explicación de la normalización están en la carpeta [`script/`](script/):
+
+| Archivo | Contenido |
+| --- | --- |
+| [`script/smartclothes.sql`](script/smartclothes.sql) | Crea la base `smartclothes`, sus 10 tablas y los datos de ejemplo. Se importa en phpMyAdmin (pestaña **Importar**). |
+| [`script/MER_SmartClothes.png`](script/MER_SmartClothes.png) | Diagrama entidad-relación (también en PDF y en Mermaid `.mmd`). |
+| [`script/MER_SmartClothes.md`](script/MER_SmartClothes.md) | Diccionario de datos y paso a paso de la normalización (1FN, 2FN, 3FN). |
+
 | Tabla | Contenido |
 | --- | --- |
-| `productos` | Todas las prendas. La columna `tipo` indica la clase (pantalón, calzado, polera, chaqueta) y `corte`, `estilo` y `material` guardan el atributo especial de cada una. |
+| `productos` | Atributos comunes de la clase padre `Producto`. `tipo` indica la clase hija. |
+| `pantalones`, `calzados`, `chaquetas` | Atributo especial de cada clase hija (corte, estilo, material). Relación 1 a 1 con `productos`. |
 | `tiendas` | Tiendas destino. |
-| `ordenes_traslado` | Encabezado de cada orden: folio, fecha, tienda, estado y camión. Clave foránea a `tiendas`. |
-| `detalle_traslado` | Prendas de cada orden. Claves foráneas a `ordenes_traslado` y `productos`. |
-| `mermas` | Bajas por daño, pérdida o falla de fábrica. Clave foránea a `productos`. |
+| `transportes` | Camiones de la empresa: capacidad y carga mínima. |
+| `ordenes_traslado` | Encabezado de cada orden: folio, fecha, tienda, estado y camión. |
+| `detalle_traslado` | SKU y cantidad de cada orden (clave primaria compuesta `folio` + `sku`). |
+| `mermas` | Bajas por daño, pérdida o falla de fábrica. |
 | `folios` | Último número usado de OT y ME. |
 
-El script completo está en `src/smartclothes/persistencia/esquema.sql`; también se puede importar a mano desde phpMyAdmin. Cada operación del programa se guarda en una sola transacción: si algo falla, la base queda como estaba y el cambio se deshace también en pantalla. Si MySQL no está encendido, el programa avisa qué hacer.
+Si la base no existe, el programa la crea sola al abrirse (con `src/smartclothes/persistencia/esquema.sql`) y carga los datos de ejemplo. Si encuentra una base del modelo anterior, la pasa al modelo normalizado sin perder datos. Cada operación se guarda en una sola transacción: si algo falla, la base queda como estaba y el cambio se deshace también en pantalla. Si MySQL no está encendido, el programa avisa qué hacer.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -115,6 +125,7 @@ src/smartclothes/persistencia/    repositorios MySQL y JSON, esquema.sql y confi
 src/smartclothes/controladores/   traducción de la interfaz al modelo
 src/smartclothes/vista/           ventanas Tkinter y ttk
 data/                             datos de ejemplo y fotos de las prendas
+script/                           script SQL de la base de datos y MER normalizado
 tests/                            reglas, persistencia y recorrido de pantallas
 ```
 
@@ -123,4 +134,5 @@ El modelo no importa Tkinter. Las pantallas no descuentan stock ni deciden estad
 ## Documentación
 
 - [Diagrama de clases](docs/diagrama-uml.md)
+- [MER y normalización de la base de datos](script/MER_SmartClothes.md)
 - [Guía del proyecto](docs/guia-proyecto.md)

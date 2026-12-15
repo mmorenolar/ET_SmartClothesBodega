@@ -1,6 +1,7 @@
 """Reglas de negocio, persistencia y separación del modelo."""
 
 import json
+import re
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -419,6 +420,33 @@ class ConfiguracionTests(unittest.TestCase):
             Repositorio()
 
 
+MODELO_ANTERIOR = (
+    "CREATE TABLE tiendas (codigo VARCHAR(20) PRIMARY KEY, nombre VARCHAR(100), direccion VARCHAR(200), "
+    "posicion INT NOT NULL DEFAULT 0)",
+    "CREATE TABLE productos (sku VARCHAR(30) PRIMARY KEY, tipo VARCHAR(20), nombre VARCHAR(100), foto VARCHAR(255), "
+    "stock INT UNSIGNED, talla VARCHAR(10), color VARCHAR(40), linea VARCHAR(10), estado VARCHAR(12), "
+    "corte VARCHAR(20), estilo VARCHAR(20), material VARCHAR(30), posicion INT NOT NULL DEFAULT 0)",
+    "CREATE TABLE ordenes_traslado (folio VARCHAR(20) PRIMARY KEY, fecha_despacho DATE, tienda_codigo VARCHAR(20), "
+    "estado VARCHAR(12), transporte VARCHAR(20), transporte_nombre VARCHAR(60), unidades_despachadas INT, "
+    "capacidad_camion INT)",
+    "CREATE TABLE detalle_traslado (id INT AUTO_INCREMENT PRIMARY KEY, folio VARCHAR(20), sku VARCHAR(30), "
+    "nombre VARCHAR(100), foto VARCHAR(255), talla VARCHAR(10), color VARCHAR(40), cantidad INT)",
+    "CREATE TABLE mermas (folio VARCHAR(20) PRIMARY KEY, fecha DATE, sku VARCHAR(30), nombre VARCHAR(100), "
+    "talla VARCHAR(10), color VARCHAR(40), cantidad INT, motivo VARCHAR(20), observacion VARCHAR(500))",
+    "CREATE TABLE folios (prefijo VARCHAR(5) PRIMARY KEY, ultimo INT)",
+    "INSERT INTO tiendas VALUES ('T-1', 'Tienda Uno', 'Calle 1', 0)",
+    "INSERT INTO productos VALUES ('PAN-1', 'pantalon', 'Jeans', 'j.png', 6, '40', 'Azul', 'Dama', 'DISPONIBLE', "
+    "'Regular', NULL, NULL, 0)",
+    "INSERT INTO ordenes_traslado VALUES ('OT-000001', '2026-12-01', 'T-1', 'CONFIRMADA', 'liviano', "
+    "'Camión 3/4 (liviano)', 3, 300)",
+    "INSERT INTO detalle_traslado (folio, sku, nombre, foto, talla, color, cantidad) "
+    "VALUES ('OT-000001', 'PAN-1', 'Jeans', 'j.png', '40', 'Azul', 3)",
+    "INSERT INTO mermas VALUES ('ME-000001', '2026-12-02', 'PAN-1', 'Jeans', '40', 'Azul', 1, 'DANO', "
+    "'Tela rota en la pierna')",
+    "INSERT INTO folios VALUES ('OT', 1), ('ME', 1)",
+)
+
+
 class MySQLTests(unittest.TestCase):
     """Usa una base aparte (smartclothes_pruebas) que se borra antes de cada prueba."""
 
@@ -489,9 +517,71 @@ class MySQLTests(unittest.TestCase):
         self.assertEqual([d.sku for d in orden_rec.detalles], ["PAN-1", "CAL-1"])
         self.assertEqual(recuperado.obtener_orden(anulada.folio).estado, EstadoOrden.ANULADA)
         self.assertEqual(recuperado.listar_mermas()[0].motivo, MotivoMerma.FALLA_FABRICA)
-        self.assertEqual(recuperado.emitir_comprobante(orden.folio), sistema.emitir_comprobante(orden.folio))
+        # Normalizado: el detalle no repite el nombre, lo trae de productos con un JOIN.
+        self.assertEqual(recuperado.emitir_comprobante(orden.folio),
+                         sistema.emitir_comprobante(orden.folio).replace("Jeans     ", "Jeans Azul"))
         self.assertEqual(recuperado.crear_orden("T-1", HOY).folio, "OT-000003")
         self.assertEqual(jeans.sku, "PAN-1")
+
+    def test_tablas_normalizadas_sin_datos_repetidos(self):
+        sistema = SmartClothes(self.repositorio())
+        sistema.registrar_producto("Pantalón", "PAN-1", "Jeans", "j.png", 10, "40", "Azul", "Dama", "Regular")
+        sistema.registrar_producto("Polera", "POL-1", "Polera", "p.png", 10, "M", "Rojo", "Dama")
+        conexion = self.conexion()
+        with conexion.cursor() as cursor:
+            cursor.execute(f"USE {self.datos['base']}")
+            cursor.execute("SELECT sku, corte FROM pantalones")
+            self.assertEqual(cursor.fetchall(), (("PAN-1", "Regular"),))
+            cursor.execute("SELECT COUNT(*) FROM calzados")
+            self.assertEqual(cursor.fetchone()[0], 0)
+            cursor.execute("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s "
+                           "AND COLUMN_NAME IN ('estado', 'nombre') AND TABLE_NAME IN ('productos', "
+                           "'detalle_traslado', 'mermas')", (self.datos["base"],))
+            self.assertEqual(cursor.fetchone()[0], 1, "Solo productos guarda el nombre; el estado se calcula")
+        conexion.close()
+        sistema.eliminar_producto("PAN-1")
+        self.assertEqual([p.sku for p in SmartClothes(self.repositorio()).listar_productos()], ["POL-1"])
+
+    def test_actualiza_una_base_del_modelo_anterior_sin_perder_datos(self):
+        conexion = self.conexion()
+        with conexion.cursor() as cursor:
+            cursor.execute(f"CREATE DATABASE {self.datos['base']}")
+            cursor.execute(f"USE {self.datos['base']}")
+            for sentencia in MODELO_ANTERIOR:
+                cursor.execute(sentencia)
+        conexion.commit()
+        conexion.close()
+        sistema = SmartClothes(self.repositorio())
+        self.assertIn("normalizado", " ".join(sistema.advertencias))
+        self.assertEqual(sistema.obtener_producto("PAN-1").corte, "Regular")
+        orden = sistema.obtener_orden("OT-000001")
+        self.assertEqual((orden.estado, orden.despacho.capacidad, orden.unidades), (EstadoOrden.CONFIRMADA, 300, 3))
+        self.assertEqual(sistema.listar_mermas()[0].nombre, "Jeans")
+        self.assertEqual(sistema.crear_orden("T-1", HOY).folio, "OT-000002")
+        self.assertEqual(SmartClothes(self.repositorio()).advertencias, (), "Se actualiza una sola vez")
+
+    def test_script_de_entrega_crea_la_base_con_datos(self):
+        script = Path(__file__).resolve().parents[1] / "script" / "smartclothes.sql"
+        texto = re.sub(r"\bsmartclothes\b", self.datos["base"], script.read_text("utf-8"))
+        conexion = self.conexion()
+        with conexion.cursor() as cursor:
+            for sentencia in [p.strip() for p in "\n".join(l.split("-- ")[0] for l in texto.splitlines()).split(";")]:
+                if sentencia:
+                    cursor.execute(sentencia)
+        conexion.commit()
+        conexion.close()
+        sistema = SmartClothes(self.repositorio())
+        ejemplo = SmartClothes(RepositorioJSON(Path(__file__).resolve().parents[1] / "data"))
+        self.assertEqual(sistema.advertencias, ())
+        self.assertEqual([p.descripcion() for p in sistema.listar_productos()],
+                         [p.descripcion() for p in ejemplo.listar_productos()])
+        self.assertEqual(len(sistema.listar_tiendas()), len(ejemplo.listar_tiendas()))
+
+    def conexion(self):
+        import pymysql
+
+        return pymysql.connect(host=self.datos["host"], port=self.datos["puerto"], user=self.datos["usuario"],
+                               password=self.datos["contrasena"], charset="utf8mb4")
 
     def test_la_base_protege_los_datos(self):
         repositorio = self.repositorio()

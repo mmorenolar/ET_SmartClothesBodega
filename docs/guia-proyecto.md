@@ -30,7 +30,9 @@ Modelar la bodega principal de Smart Clothes con clases, encapsulamiento, abstra
 
 - ¿Por qué el stock y el estado no tienen setter? Porque el caso exige que solo cambien mediante métodos encapsulados del backend.
 - ¿Qué archivo hay que tocar para agregar un tipo de prenda? Solo `producto.py`: una subclase nueva y su entrada en `TIPOS_PRODUCTO` y `CLAVES_PRODUCTO`. Así se agregó `Chaqueta`: el sistema, el controlador y las pantallas la reconocen solos, porque le preguntan a cada clase su atributo especial con `opciones_extra()`.
-- ¿Por qué el comprobante no cambia si después edito la prenda? `DetalleTraslado` copia los datos al momento de agregar la línea.
+- ¿De dónde saca el comprobante el nombre, la talla y el color? En la base de datos, `detalle_traslado` guarda solo el SKU y la cantidad (3FN) y esos datos se obtienen de `productos` con un JOIN. Así no se repite información.
 - ¿Cuándo se descuenta el stock de un traslado? Al confirmar, no al agregar. Mientras está en borrador queda reservado para que dos órdenes no prometan las mismas unidades.
 - ¿Cómo se conectó la base de datos sin reescribir el programa? Toda la lectura y escritura ya estaba en un repositorio. Se creó la clase abstracta `Repositorio` y una segunda implementación, `RepositorioMySQL`, con los mismos métodos que `RepositorioJSON`. `SmartClothes`, el controlador y las pantallas no cambiaron.
-- ¿Por qué una sola tabla `productos` para todas las prendas? La clase padre `Producto` tiene los atributos comunes; la columna `tipo` indica la clase hija y cada atributo especial (corte, estilo, material) tiene su columna, vacía cuando no corresponde.
+- ¿Cómo se guarda la herencia en la base? La tabla `productos` tiene los atributos comunes de la clase padre y la columna `tipo` indica la clase hija. `pantalones`, `calzados` y `chaquetas` guardan solo su atributo especial, con el mismo `sku` como clave primaria y foránea (relación 1 a 1). La polera no tiene atributo especial, así que no necesita tabla.
+- ¿Por qué no se guarda el estado (Disponible/Agotado)? Porque depende del stock: guardarlo repetiría información. El programa lo calcula al leer.
+- ¿Dónde están el script y el MER? En la carpeta `script/`: `smartclothes.sql`, `MER_SmartClothes.png` y `MER_SmartClothes.md` con la normalización.

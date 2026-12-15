@@ -1,0 +1,73 @@
+---
+title: Smart Clothes — Modelo Entidad-Relación normalizado (3FN)
+---
+erDiagram
+    TIENDAS ||--o{ ORDENES_TRASLADO : "recibe"
+    TRANSPORTES |o--o{ ORDENES_TRASLADO : "despacha"
+    ORDENES_TRASLADO ||--|{ DETALLE_TRASLADO : "contiene"
+    PRODUCTOS ||--o{ DETALLE_TRASLADO : "se traslada en"
+    PRODUCTOS ||--o{ MERMAS : "se da de baja en"
+    PRODUCTOS ||--o| PANTALONES : "es un"
+    PRODUCTOS ||--o| CALZADOS : "es un"
+    PRODUCTOS ||--o| CHAQUETAS : "es una"
+
+    TIENDAS {
+        varchar codigo PK
+        varchar nombre
+        varchar direccion
+        int posicion
+    }
+    PRODUCTOS {
+        varchar sku PK
+        enum tipo "polera, pantalon, calzado, chaqueta"
+        varchar nombre
+        varchar foto
+        int stock "UNSIGNED"
+        varchar talla
+        varchar color
+        enum linea "Dama, Hombre, Infantil"
+        int posicion
+    }
+    PANTALONES {
+        varchar sku PK, FK
+        enum corte
+    }
+    CALZADOS {
+        varchar sku PK, FK
+        enum estilo
+    }
+    CHAQUETAS {
+        varchar sku PK, FK
+        enum material
+    }
+    TRANSPORTES {
+        varchar clave PK
+        varchar nombre
+        int capacidad
+        int carga_minima
+    }
+    ORDENES_TRASLADO {
+        varchar folio PK
+        date fecha_despacho
+        varchar tienda_codigo FK
+        enum estado "BORRADOR, CONFIRMADA, ANULADA"
+        varchar transporte_clave FK "NULL hasta confirmar"
+    }
+    DETALLE_TRASLADO {
+        varchar folio PK, FK
+        varchar sku PK, FK
+        int cantidad
+        int posicion
+    }
+    MERMAS {
+        varchar folio PK
+        date fecha
+        varchar sku FK
+        int cantidad
+        enum motivo "DANO, PERDIDA, FALLA_FABRICA"
+        varchar observacion
+    }
+    FOLIOS {
+        varchar prefijo PK "OT, ME"
+        int ultimo
+    }

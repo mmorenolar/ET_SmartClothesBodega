@@ -13,6 +13,9 @@ from smartclothes.persistencia.repositorio import Repositorio
 ESQUEMA = Path(__file__).with_name("esquema.sql")
 FORMATO_FECHA = "%d-%m-%Y"
 ATRIBUTOS_ESPECIALES = ("corte", "estilo", "material")
+TABLAS_HIJAS = {"pantalones": "corte", "calzados": "estilo", "chaquetas": "material"}
+# Tablas del primer modelo (antes de normalizar), por si la base de XAMPP todavía las tiene.
+TABLAS_ANTERIORES = ("detalle_traslado", "mermas", "ordenes_traslado", "productos", "tiendas", "folios")
 
 
 def _a_fecha(texto: str) -> date:
@@ -74,6 +77,10 @@ class RepositorioMySQL(Repositorio):
                     f"CREATE DATABASE IF NOT EXISTS `{self._base}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
                 )
                 cursor.execute(f"USE `{self._base}`")
+                anteriores = self._leer_modelo_anterior(cursor)
+                if anteriores is not None:
+                    for tabla in TABLAS_ANTERIORES:
+                        cursor.execute(f"DROP TABLE IF EXISTS {tabla}")
                 for sentencia in sentencias:
                     if not sentencia or sentencia.upper().startswith(("CREATE DATABASE", "USE ")):
                         continue
@@ -81,6 +88,52 @@ class RepositorioMySQL(Repositorio):
             self._conexion.commit()
         except self._pymysql.err.Error as error:
             raise PersistenciaError(f"No se pudo preparar la base de datos {self._base}: {error}") from error
+        if anteriores is not None:
+            self.guardar_todo(anteriores)
+
+    def _leer_modelo_anterior(self, cursor) -> dict | None:
+        """Si la base tiene las tablas del primer modelo (sin normalizar), lee sus datos para pasarlos
+        a las tablas nuevas. Así no se pierde nada de lo que ya estaba guardado en XAMPP."""
+        cursor.execute(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'productos' AND COLUMN_NAME = 'estado'",
+            (self._base,),
+        )
+        if cursor.fetchone()[0] == 0:
+            return None
+        lector = self._conexion.cursor(self._pymysql.cursors.DictCursor)
+        lector.execute("SELECT * FROM productos ORDER BY posicion, sku")
+        productos = []
+        for fila in lector.fetchall():
+            datos = {clave: fila[clave] for clave in ("sku", "tipo", "nombre", "foto", "talla", "color", "linea")}
+            datos["stock"] = int(fila["stock"])
+            datos.update({a: fila[a] for a in ATRIBUTOS_ESPECIALES if fila[a] is not None})
+            productos.append(datos)
+        lector.execute("SELECT codigo, nombre, direccion FROM tiendas ORDER BY posicion, codigo")
+        tiendas = list(lector.fetchall())
+        lector.execute("SELECT folio, sku, cantidad FROM detalle_traslado ORDER BY id")
+        detalles: dict[str, list] = {}
+        for fila in lector.fetchall():
+            detalles.setdefault(fila["folio"], []).append({"sku": fila["sku"], "cantidad": int(fila["cantidad"])})
+        lector.execute("SELECT * FROM ordenes_traslado ORDER BY folio")
+        traslados = [
+            {"folio": f["folio"], "fecha_despacho": _a_texto(f["fecha_despacho"]), "tienda_codigo": f["tienda_codigo"],
+             "estado": f["estado"], "despacho": {"transporte": f["transporte"]} if f["transporte"] else None,
+             "detalles": detalles.get(f["folio"], [])}
+            for f in lector.fetchall()
+        ]
+        lector.execute("SELECT * FROM mermas ORDER BY folio")
+        mermas = [
+            {"folio": f["folio"], "fecha": _a_texto(f["fecha"]), "sku": f["sku"], "cantidad": int(f["cantidad"]),
+             "motivo": f["motivo"], "observacion": f["observacion"]}
+            for f in lector.fetchall()
+        ]
+        lector.execute("SELECT prefijo, ultimo FROM folios")
+        folios = {f["prefijo"]: int(f["ultimo"]) for f in lector.fetchall()}
+        lector.close()
+        self.advertencias.append("La base de datos se actualizó al modelo normalizado (3FN) sin perder datos.")
+        return {"productos": productos, "tiendas": tiendas, "traslados": traslados, "mermas": mermas,
+                "folios": folios}
 
     @staticmethod
     def _sin_comentarios(texto: str) -> str:
@@ -140,12 +193,20 @@ class RepositorioMySQL(Repositorio):
             return {fila["prefijo"]: int(fila["ultimo"]) for fila in cursor.fetchall()}
 
     def _leer_productos(self) -> list:
+        """Une la tabla padre con las tablas hijas (LEFT JOIN: la polera no tiene tabla propia)."""
         with self._cursor() as cursor:
-            cursor.execute("SELECT * FROM productos ORDER BY posicion, sku")
+            cursor.execute(
+                "SELECT p.sku, p.tipo, p.nombre, p.foto, p.stock, p.talla, p.color, p.linea, "
+                "pa.corte, ca.estilo, ch.material "
+                "FROM productos p "
+                "LEFT JOIN pantalones pa ON pa.sku = p.sku "
+                "LEFT JOIN calzados ca ON ca.sku = p.sku "
+                "LEFT JOIN chaquetas ch ON ch.sku = p.sku "
+                "ORDER BY p.posicion, p.sku"
+            )
             productos = []
             for fila in cursor.fetchall():
-                datos = {clave: fila[clave] for clave in
-                         ("sku", "tipo", "nombre", "foto", "talla", "color", "linea", "estado")}
+                datos = {clave: fila[clave] for clave in ("sku", "tipo", "nombre", "foto", "talla", "color", "linea")}
                 datos["stock"] = int(fila["stock"])
                 for atributo in ATRIBUTOS_ESPECIALES:
                     if fila[atributo] is not None:
@@ -160,9 +221,18 @@ class RepositorioMySQL(Repositorio):
 
     def _leer_traslados(self) -> list:
         with self._cursor() as cursor:
-            cursor.execute("SELECT * FROM ordenes_traslado ORDER BY folio")
+            cursor.execute(
+                "SELECT o.folio, o.fecha_despacho, o.tienda_codigo, o.estado, o.transporte_clave, "
+                "t.nombre AS transporte_nombre, t.capacidad "
+                "FROM ordenes_traslado o LEFT JOIN transportes t ON t.clave = o.transporte_clave "
+                "ORDER BY o.folio"
+            )
             ordenes = cursor.fetchall()
-            cursor.execute("SELECT * FROM detalle_traslado ORDER BY id")
+            cursor.execute(
+                "SELECT d.folio, d.sku, d.cantidad, p.nombre, p.foto, p.talla, p.color "
+                "FROM detalle_traslado d JOIN productos p ON p.sku = d.sku "
+                "ORDER BY d.folio, d.posicion"
+            )
             detalles: dict[str, list] = {}
             for fila in cursor.fetchall():
                 detalles.setdefault(fila["folio"], []).append({
@@ -171,13 +241,14 @@ class RepositorioMySQL(Repositorio):
                 })
         resultado = []
         for fila in ordenes:
+            lineas = detalles.get(fila["folio"], [])
             despacho = None
-            if fila["transporte"]:
+            if fila["transporte_clave"]:
                 despacho = {
-                    "transporte": fila["transporte"],
+                    "transporte": fila["transporte_clave"],
                     "nombre": fila["transporte_nombre"],
-                    "unidades": int(fila["unidades_despachadas"]),
-                    "capacidad": int(fila["capacidad_camion"]),
+                    "unidades": sum(linea["cantidad"] for linea in lineas),
+                    "capacidad": int(fila["capacidad"]),
                 }
             resultado.append({
                 "folio": fila["folio"],
@@ -186,13 +257,16 @@ class RepositorioMySQL(Repositorio):
                 "tienda_codigo": fila["tienda_codigo"],
                 "estado": fila["estado"],
                 "despacho": despacho,
-                "detalles": detalles.get(fila["folio"], []),
+                "detalles": lineas,
             })
         return resultado
 
     def _leer_mermas(self) -> list:
         with self._cursor() as cursor:
-            cursor.execute("SELECT * FROM mermas ORDER BY folio")
+            cursor.execute(
+                "SELECT m.folio, m.fecha, m.sku, m.cantidad, m.motivo, m.observacion, p.nombre, p.talla, p.color "
+                "FROM mermas m JOIN productos p ON p.sku = m.sku ORDER BY m.folio"
+            )
             return [
                 {
                     "folio": fila["folio"], "tipo": "merma", "fecha": _a_texto(fila["fecha"]), "sku": fila["sku"],
@@ -256,19 +330,27 @@ class RepositorioMySQL(Repositorio):
 
     def _guardar_productos(self, cursor, productos: list) -> None:
         sentencia = (
-            "INSERT INTO productos (sku, tipo, nombre, foto, stock, talla, color, linea, estado, corte, estilo, "
-            "material, posicion) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "INSERT INTO productos (sku, tipo, nombre, foto, stock, talla, color, linea, posicion) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON DUPLICATE KEY UPDATE tipo=VALUES(tipo), nombre=VALUES(nombre), foto=VALUES(foto), "
             "stock=VALUES(stock), talla=VALUES(talla), color=VALUES(color), linea=VALUES(linea), "
-            "estado=VALUES(estado), corte=VALUES(corte), estilo=VALUES(estilo), material=VALUES(material), "
             "posicion=VALUES(posicion)"
         )
         for posicion, item in enumerate(productos):
             cursor.execute(sentencia, (
                 item["sku"], item["tipo"], item["nombre"], item["foto"], item["stock"], item["talla"],
-                item["color"], item["linea"], item["estado"],
-                *(item.get(atributo) for atributo in ATRIBUTOS_ESPECIALES), posicion,
+                item["color"], item["linea"], posicion,
             ))
+            # Cada clase hija guarda su atributo especial en su propia tabla.
+            for tabla, atributo in TABLAS_HIJAS.items():
+                if item.get(atributo) is not None:
+                    cursor.execute(
+                        f"INSERT INTO {tabla} (sku, {atributo}) VALUES (%s, %s) "
+                        f"ON DUPLICATE KEY UPDATE {atributo}=VALUES({atributo})",
+                        (item["sku"], item[atributo]),
+                    )
+                else:
+                    cursor.execute(f"DELETE FROM {tabla} WHERE sku = %s", (item["sku"],))
         self._borrar_faltantes(cursor, "productos", "sku", [item["sku"] for item in productos])
 
     def _guardar_tiendas(self, cursor, tiendas: list) -> None:
@@ -282,41 +364,36 @@ class RepositorioMySQL(Repositorio):
 
     def _guardar_traslados(self, cursor, ordenes: list) -> None:
         sentencia = (
-            "INSERT INTO ordenes_traslado (folio, fecha_despacho, tienda_codigo, estado, transporte, "
-            "transporte_nombre, unidades_despachadas, capacidad_camion) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            "INSERT INTO ordenes_traslado (folio, fecha_despacho, tienda_codigo, estado, transporte_clave) "
+            "VALUES (%s, %s, %s, %s, %s) "
             "ON DUPLICATE KEY UPDATE fecha_despacho=VALUES(fecha_despacho), tienda_codigo=VALUES(tienda_codigo), "
-            "estado=VALUES(estado), transporte=VALUES(transporte), transporte_nombre=VALUES(transporte_nombre), "
-            "unidades_despachadas=VALUES(unidades_despachadas), capacidad_camion=VALUES(capacidad_camion)"
+            "estado=VALUES(estado), transporte_clave=VALUES(transporte_clave)"
         )
         self._borrar_faltantes(cursor, "ordenes_traslado", "folio", [item["folio"] for item in ordenes])
         for item in ordenes:
             despacho = item.get("despacho") or {}
             cursor.execute(sentencia, (
                 item["folio"], _a_fecha(item["fecha_despacho"]), item["tienda_codigo"], item["estado"],
-                despacho.get("transporte"), despacho.get("nombre"), despacho.get("unidades"),
-                despacho.get("capacidad"),
+                despacho.get("transporte"),
             ))
             cursor.execute("DELETE FROM detalle_traslado WHERE folio = %s", (item["folio"],))
-            for linea in item["detalles"]:
+            for posicion, linea in enumerate(item["detalles"]):
                 cursor.execute(
-                    "INSERT INTO detalle_traslado (folio, sku, nombre, foto, talla, color, cantidad) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                    (item["folio"], linea["sku"], linea["nombre"], linea["foto"], linea["talla"], linea["color"],
-                     linea["cantidad"]),
+                    "INSERT INTO detalle_traslado (folio, sku, cantidad, posicion) VALUES (%s, %s, %s, %s)",
+                    (item["folio"], linea["sku"], linea["cantidad"], posicion),
                 )
 
     def _guardar_mermas(self, cursor, mermas: list) -> None:
         sentencia = (
-            "INSERT INTO mermas (folio, fecha, sku, nombre, talla, color, cantidad, motivo, observacion) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-            "ON DUPLICATE KEY UPDATE fecha=VALUES(fecha), sku=VALUES(sku), nombre=VALUES(nombre), "
-            "talla=VALUES(talla), color=VALUES(color), cantidad=VALUES(cantidad), motivo=VALUES(motivo), "
-            "observacion=VALUES(observacion)"
+            "INSERT INTO mermas (folio, fecha, sku, cantidad, motivo, observacion) "
+            "VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON DUPLICATE KEY UPDATE fecha=VALUES(fecha), sku=VALUES(sku), cantidad=VALUES(cantidad), "
+            "motivo=VALUES(motivo), observacion=VALUES(observacion)"
         )
         for item in mermas:
             cursor.execute(sentencia, (
-                item["folio"], _a_fecha(item["fecha"]), item["sku"], item["nombre"], item["talla"], item["color"],
-                item["cantidad"], item["motivo"], item["observacion"],
+                item["folio"], _a_fecha(item["fecha"]), item["sku"], item["cantidad"], item["motivo"],
+                item["observacion"],
             ))
         self._borrar_faltantes(cursor, "mermas", "folio", [item["folio"] for item in mermas])
 
